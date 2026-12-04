@@ -243,7 +243,9 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             return Result.fail("店铺id不能为空");
         }
         //1.先修改数据库
-        updateById(shop);
+        if (!updateById(shop)) {
+            return Result.fail("店铺不存在或更新失败");
+        }
         //2.删除缓存，删除失败时通过 RocketMQ 补偿重试
         try {
             stringRedisTemplate.delete(CACHE_SHOP_KEY + shop.getId());
@@ -256,12 +258,20 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
     @Override
     public Result queryShopByType(Integer typeId, Integer current, Double x, Double y) {
-        //1.是否根据坐标查询
-        if(x==null||y==null){
+        if (current < 1 || current > Integer.MAX_VALUE / SystemConstants.DEFAULT_PAGE_SIZE) {
+            return Result.fail("页码无效");
+        }
+        if ((x == null) != (y == null) || (x != null
+                && (!Double.isFinite(x) || !Double.isFinite(y)
+                    || Math.abs(x) > 180 || Math.abs(y) > 85.05112878))) {
+            return Result.fail("经纬度无效");
+        }
+        if (x == null) {
             //不需要坐标查询，该数据库查询
             Page<Shop> page = query()
                     .eq("type_id", typeId)
-                    .page(new Page<>(current, SystemConstants.DEFAULT_PAGE_SIZE));
+                    .orderByAsc("id")
+                    .page(new Page<>(current, SystemConstants.DEFAULT_PAGE_SIZE, false));
             return Result.ok(page.getRecords());
         }
         //2.计算分页参数
@@ -276,7 +286,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
                         key,
                         GeoReference.fromCoordinate(x, y),
                         new Distance(5000),
-                        RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs().includeDistance().limit(end)
+                        RedisGeoCommands.GeoSearchCommandArgs.newGeoSearchArgs().includeDistance().sortAscending().limit(end)
                 );
         if(results==null){
             return Result.ok(Collections.emptyList());
